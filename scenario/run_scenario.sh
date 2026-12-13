@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Сценарий «генератор — критик» без участия человека.
-#
-#   bash scenario/run_scenario.sh                         # обычный запуск
-#   tmux new -d -s hw3 'bash scenario/run_scenario.sh'    # запуск, который переживает обрыв связи
-#   tmux attach -t hw3                                    # вернуться к сеансу
-#
-# Роли по очереди пишут на общую шину bus/: генератор — draft_N.md, критик — review_N.md.
-# Сценарий останавливается, когда критик принял черновик или исчерпаны раунды.
-# Состояние хранится в scenario/state: прерванный сценарий при повторном запуске продолжается.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -20,7 +11,6 @@ mkdir -p "$BUS"
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG"; }
 
-# запись на шину регистрируется с контрольной суммой: по ней видно, кто и когда что написал
 register() {
   local role="$1" file="$2"
   if [ -f "$file" ]; then
@@ -31,11 +21,27 @@ register() {
   fi
 }
 
-role() {   # role <имя> <раунд>
+role() {
   local name="$1" round="$2" prev=$(( $2 - 1 ))
-  local prompt; prompt="$(sed -e "s/{round}/$round/g" -e "s/{prev}/$prev/g" "scenario/roles/$name.md")"
+  local prompt_file="scenario/prompt_${name}_${round}.txt"
+  sed -e "s/{round}/$round/g" -e "s/{prev}/$prev/g" "scenario/roles/$name.md" > "$prompt_file"
+  
   log "раунд $round: $name начал"
-  ai4science run -m "$MODEL" "$prompt" > "scenario/run_${name}_${round}.log" 2>&1
+  
+  local outfile=""
+  if [ "$name" = "generator" ]; then
+    outfile="bus/draft_$round.md"
+  else
+    outfile="bus/review_$round.md"
+  fi
+
+  # Вытаскиваем ключи из .env (безопасно, они не сохраняются в скрипте)
+  local key=$(grep '^YANDEX_CLOUD_API_KEY' /mnt/c/Users/Пользователь/AI4Science/.env | cut -d '=' -f2- | tr -d '"'\''\r')
+  local folder=$(grep '^YANDEX_CLOUD_FOLDER' /mnt/c/Users/Пользователь/AI4Science/.env | cut -d '=' -f2- | tr -d '"'\''\r')
+
+  # Передаем ключи в PowerShell как аргументы
+  powershell.exe -ExecutionPolicy Bypass -File "C:\Users\Пользователь\Documents\AI_project\scenario\run_agent.ps1" -PromptFile "C:\Users\Пользователь\Documents\AI_project\$prompt_file" -OutputFile "$outfile" -ApiKey "$key" -Folder "$folder"
+  
   log "раунд $round: $name закончил, код $?"
 }
 
